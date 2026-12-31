@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="description" content="飞机大战：一个用 Canvas 2D 编写的单文件 H5 小游戏">
-<title>飞机大战 · 星海防线</title><link rel="icon" href="favicon.ico">
+<title>飞机大战 · 星海防线</title>
+<link rel="icon" href="favicon.ico">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -107,6 +108,26 @@
   .final-sub { margin: 4px 0 0; font-size: 13px; color: #a9c3d8; }
   .final-sub b { color: #ffd166; }
 
+  .menu-music { margin: 8px 0 0; font-size: 11.5px; color: #80a8c8; letter-spacing: .5px; }
+  .track-tag {
+    position: absolute; left: 14px; top: 57px; z-index: 6; font-size: 10px;
+    letter-spacing: 1px; color: #86d7f5; opacity: .85; pointer-events: none;
+    text-shadow: 0 0 10px rgba(68,220,255,.5); white-space: nowrap;
+  }
+  .track-tag.hot { color: #ffd166; text-shadow: 0 0 12px rgba(255,150,60,.8); }
+  .icon-btn.muted { color: #5e7386; border-color: rgba(120,150,170,.25); opacity: .75; }
+  #countdown { z-index: 12; pointer-events: none; background: rgba(2,6,16,.5); backdrop-filter: blur(1.5px); }
+  .countdown-num {
+    margin: 8px 0 4px; font-size: 132px; line-height: 1; font-weight: 900; color: #fff;
+    text-shadow: 0 0 44px rgba(65,216,255,.9); font-variant-numeric: tabular-nums;
+  }
+  .countdown-num.pop { animation: countPulse .85s ease-out both; }
+  @keyframes countPulse {
+    0% { transform: scale(1.55); opacity: .24; }
+    35% { opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+
   @media (max-width: 500px) {
     .wrap { gap: 0; padding: 0; }
     .stage { width: min(100vw, calc(100dvh * 0.6)); border-radius: 0; }
@@ -127,8 +148,10 @@
       </div>
       <div class="hud-right">
         <span id="lives" class="lives" aria-label="剩余生命">♥♥♥</span>
+        <button id="muteBtn" class="icon-btn" type="button" data-action="mute" aria-label="关闭背景音乐" title="背景音乐开/关">♪</button>
         <button id="pauseBtn" class="icon-btn" type="button" data-action="pause" aria-label="暂停游戏">Ⅱ</button>
       </div>
+      <div id="trackTag" class="track-tag">♪ 星海巡航</div>
     </header>
 
     <section id="menu" class="screen">
@@ -138,16 +161,23 @@
       <p class="menu-lead">驾驶战机，连续击落来袭敌机<br>守住你的每一格生命</p>
       <button class="primary" type="button" data-action="start">开始游戏</button>
       <p class="menu-keys"><kbd>← ↑ ↓ →</kbd> / <kbd>WASD</kbd> 移动　·　自动开火<br>鼠标 / 触屏 跟随　·　<kbd>P</kbd> 暂停</p>
+      <p class="menu-music">♪ 原创 8-bit 配乐 · 500 分后切换曲目</p>
       <p class="menu-best">最高分 <b id="menuBest">0</b></p>
     </section>
 
     <section id="pause" class="screen" hidden>
       <p class="eyebrow">PAUSED</p>
       <h2>游戏暂停</h2>
-      <p class="sub">按 <kbd>P</kbd> 或 <kbd>Esc</kbd> 也可以继续</p>
+      <p class="sub">按 <kbd>P</kbd> 或 <kbd>Esc</kbd> 也可以继续 · 继续后 3 秒倒计时</p>
       <button class="primary" type="button" data-action="resume">继续游戏</button>
       <button class="ghost" type="button" data-action="restart">重新开始</button>
       <button class="ghost" type="button" data-action="home">返回首页</button>
+    </section>
+
+    <section id="countdown" class="screen" hidden aria-live="assertive">
+      <p class="eyebrow">GET READY</p>
+      <div id="countdownNum" class="countdown-num">3</div>
+      <p class="sub">准备继续战斗</p>
     </section>
 
     <section id="gameover" class="screen" hidden>
@@ -182,10 +212,14 @@
   var finalScore = document.getElementById('finalScore');
   var finalBest = document.getElementById('finalBest');
   var finalLevel = document.getElementById('finalLevel');
+  var muteBtn = document.getElementById('muteBtn');
+  var trackTagEl = document.getElementById('trackTag');
+  var countdownNum = document.getElementById('countdownNum');
 
   var screens = {
     menu: document.getElementById('menu'),
     pause: document.getElementById('pause'),
+    countdown: document.getElementById('countdown'),
     gameover: document.getElementById('gameover')
   };
 
@@ -194,12 +228,295 @@
   var score = 0, best = 0, lives = 3, level = 1, elapsed = 0, time = 0;
   var bullets = [], enemies = [], enemyBullets = [], particles = [], rings = [];
   var spawnTimer = 0.8, shootTimer = 0, invincible = 0, shake = 0, flash = 0;
-  var toastText = '', toastTimer = 0;
+  var toastText = '', toastTimer = 0, toastSub = '敌 机 强 化';
+  var countdownLeft = 0, countdownShown = 0;
+  var musicTrackIdx = 0;
+  var muted = false;
+  try { muted = localStorage.getItem('planeWarMuted') === '1'; } catch (err) { muted = false; }
   var player = { x: W / 2, y: H - 105, r: 11 };
   var pointer = { active: false, x: W / 2, y: H - 105, id: null };
   var input = { left: false, right: false, up: false, down: false };
 
   try { best = Math.max(0, parseInt(localStorage.getItem('planeWarBest') || '0', 10) || 0); } catch (err) { best = 0; }
+
+  // ---------- background music (original Web Audio chiptune) ----------
+  var BGM_SWITCH_SCORE = 500;
+  var TRACKS = [
+    {
+      name: '星海巡航', bpm: 104,
+      bassRoots: [45, 41, 48, 43],
+      arpChords: [[69, 72, 76], [65, 69, 72], [72, 76, 79], [67, 71, 74]],
+      bass: [0, null, 0, null, 12, null, 0, null, 7, null, 0, null, 12, null, 7, null],
+      arp: [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1],
+      lead: [76, 0, 0, 72, 0, 0, 69, 0, 0, 0, 76, 0, 74, 0, 72, 0,
+             72, 0, 0, 69, 0, 0, 65, 0, 0, 69, 0, 0, 72, 0, 74, 0,
+             76, 0, 0, 79, 0, 0, 76, 0, 0, 72, 0, 0, 76, 0, 74, 0,
+             74, 0, 0, 71, 0, 0, 67, 0, 0, 71, 0, 74, 0, 76, 0, 0],
+      kick: [0, 8], snare: [4, 12], hat: [2, 6, 10, 14],
+      bassType: 'triangle', leadType: 'square',
+      bassVol: 0.11, leadVol: 0.045, arpVol: 0.026,
+      leadGate: 1.45, arpGate: 0.95, hatVol: 0.022
+    },
+    {
+      name: '烈焰突击', bpm: 138,
+      bassRoots: [40, 36, 38, 40],
+      arpChords: [[64, 67, 71], [60, 64, 67], [62, 66, 69], [64, 67, 71]],
+      bass: [0, null, 12, 0, 0, null, 12, 0, 0, null, 12, 0, 0, 12, null, 12],
+      arp: [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1],
+      lead: [76, 0, 79, 0, 83, 0, 84, 0, 83, 0, 79, 0, 76, 0, 79, 0,
+             72, 0, 76, 0, 79, 0, 84, 0, 79, 0, 76, 0, 74, 0, 72, 0,
+             74, 0, 78, 0, 81, 0, 86, 0, 81, 0, 78, 0, 76, 0, 74, 0,
+             83, 0, 81, 0, 79, 0, 76, 0, 79, 0, 81, 0, 83, 0, 86, 0],
+      kick: [0, 4, 8, 12], snare: [4, 12], hat: [0, 2, 4, 6, 8, 10, 12, 14],
+      bassType: 'square', leadType: 'square',
+      bassVol: 0.075, leadVol: 0.04, arpVol: 0.022,
+      leadGate: 1.0, arpGate: 0.72, hatVol: 0.026
+    }
+  ];
+
+  var audioState = {
+    ctx: null, master: null, musicGain: null, toneBus: null, sfxGain: null,
+    noiseBuffer: null, want: false, track: 0, step: 0, nextTime: 0, timer: 0
+  };
+
+  function ensureAudio() {
+    if (audioState.ctx) return audioState.ctx;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      var c = new AC();
+      var master = c.createGain();
+      master.gain.value = muted ? 0 : 0.9;
+      master.connect(c.destination);
+      audioState.master = master;
+
+      var musicGain = c.createGain();
+      musicGain.gain.value = 0.0001;
+      musicGain.connect(master);
+      audioState.musicGain = musicGain;
+
+      var toneBus = c.createBiquadFilter();
+      toneBus.type = 'lowpass';
+      toneBus.frequency.value = 4600;
+      toneBus.Q.value = 0.6;
+      toneBus.connect(musicGain);
+      audioState.toneBus = toneBus;
+
+      var sfxGain = c.createGain();
+      sfxGain.gain.value = 0.55;
+      sfxGain.connect(master);
+      audioState.sfxGain = sfxGain;
+
+      var noiseBuffer = c.createBuffer(1, c.sampleRate, c.sampleRate);
+      var nd = noiseBuffer.getChannelData(0);
+      for (var ni = 0; ni < nd.length; ni++) nd[ni] = Math.random() * 2 - 1;
+      audioState.noiseBuffer = noiseBuffer;
+
+      audioState.ctx = c;
+      c.onstatechange = function () {
+        if (c.state === 'running' && audioState.want) startMusicScheduler();
+      };
+      return c;
+    } catch (err) { audioState.ctx = null; return null; }
+  }
+
+  function unlockAudio() {
+    if (!audioState.ctx) return;
+    var c = audioState.ctx;
+    if (c.state === 'suspended') { c.resume().catch(function () {}); }
+    if (c.state === 'running' && audioState.want) startMusicScheduler();
+  }
+
+  function musicFreq(midi) { return 440 * Math.pow(2, (midi - 69) / 12); }
+
+  function musicTone(midi, when, dur, type, vol) {
+    var c = audioState.ctx;
+    if (!c) return;
+    try {
+      var o = c.createOscillator();
+      var g = c.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(musicFreq(midi), when);
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(vol, when + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      o.connect(g);
+      g.connect(audioState.toneBus);
+      o.start(when);
+      o.stop(when + dur + 0.02);
+    } catch (err) {}
+  }
+
+  function musicKick(when) {
+    var c = audioState.ctx;
+    if (!c) return;
+    try {
+      var o = c.createOscillator();
+      var g = c.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(155, when);
+      o.frequency.exponentialRampToValueAtTime(46, when + 0.1);
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(0.18, when + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.17);
+      o.connect(g);
+      g.connect(audioState.musicGain);
+      o.start(when);
+      o.stop(when + 0.2);
+    } catch (err) {}
+  }
+
+  function musicNoise(when, dur, filterType, freq, vol) {
+    var c = audioState.ctx;
+    if (!c || !audioState.noiseBuffer) return;
+    try {
+      var src = c.createBufferSource();
+      src.buffer = audioState.noiseBuffer;
+      var f = c.createBiquadFilter();
+      f.type = filterType;
+      f.frequency.setValueAtTime(freq, when);
+      var g = c.createGain();
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(vol, when + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+      src.connect(f); f.connect(g); g.connect(audioState.musicGain);
+      src.start(when);
+      src.stop(when + dur + 0.02);
+    } catch (err) {}
+  }
+
+  function scheduleMusicStep(step, when, trk, sd) {
+    var local = step % 16;
+    var bar = Math.floor(step / 16) % 4;
+
+    var lead = trk.lead[step];
+    if (lead) musicTone(lead, when, sd * trk.leadGate, trk.leadType, trk.leadVol);
+
+    var b = trk.bass[local];
+    if (b !== null) musicTone(trk.bassRoots[bar] + b, when, sd * 1.55, trk.bassType, trk.bassVol);
+
+    var chord = trk.arpChords[bar];
+    var aidx = trk.arp[local];
+    if (aidx !== undefined && aidx !== null) musicTone(chord[aidx], when, sd * trk.arpGate, 'triangle', trk.arpVol);
+
+    if (trk.kick.indexOf(local) !== -1) musicKick(when);
+    if (trk.snare.indexOf(local) !== -1) musicNoise(when, 0.11, 'bandpass', 1700, 0.075);
+    if (trk.hat.indexOf(local) !== -1) musicNoise(when, 0.035, 'highpass', 6500, trk.hatVol || 0.024);
+  }
+
+  function scheduleMusicAhead() {
+    var c = audioState.ctx;
+    if (!c || c.state !== 'running' || !audioState.want) return;
+    var trk = TRACKS[audioState.track] || TRACKS[0];
+    var sd = 60 / trk.bpm / 4;
+    if (audioState.nextTime < c.currentTime - 0.05) {
+      audioState.nextTime = c.currentTime + 0.03;
+      audioState.step = 0;
+    }
+    var budget = 0;
+    while (audioState.nextTime < c.currentTime + 0.16 && budget < 32) {
+      scheduleMusicStep(audioState.step, audioState.nextTime, trk, sd);
+      audioState.step = (audioState.step + 1) % 64;
+      audioState.nextTime += sd;
+      budget++;
+    }
+  }
+
+  function startMusicScheduler() {
+    var c = audioState.ctx;
+    if (!c || c.state !== 'running' || !audioState.want || audioState.timer) return;
+    audioState.nextTime = c.currentTime + 0.05;
+    audioState.timer = setInterval(scheduleMusicAhead, 25);
+    scheduleMusicAhead();
+  }
+
+  function audioStartMusic(index) {
+    musicTrackIdx = index;
+    var c = ensureAudio();
+    audioState.track = index;
+    audioState.want = true;
+    audioState.step = 0;
+    audioState.nextTime = 0;
+    updateTrackTag();
+    if (!c) return;
+    try {
+      var now = c.currentTime;
+      var mg = audioState.musicGain.gain;
+      mg.cancelScheduledValues(now);
+      mg.setTargetAtTime(muted ? 0.0001 : 0.85, now, 0.03);
+    } catch (err) {}
+    if (audioState.timer) { clearInterval(audioState.timer); audioState.timer = 0; }
+    if (c.state === 'running') startMusicScheduler();
+    else if (c.state === 'suspended') { c.resume().catch(function () {}); }
+  }
+
+  function audioStopMusic() {
+    audioState.want = false;
+    if (audioState.timer) { clearInterval(audioState.timer); audioState.timer = 0; }
+    if (audioState.ctx && audioState.musicGain) {
+      try {
+        var now = audioState.ctx.currentTime;
+        audioState.musicGain.gain.cancelScheduledValues(now);
+        audioState.musicGain.gain.setTargetAtTime(0.0001, now, 0.035);
+      } catch (err) {}
+    }
+  }
+
+  function audioSfx(freq, dur, type, vol) {
+    var c = audioState.ctx;
+    if (!c || c.state !== 'running') return;
+    try {
+      var now = c.currentTime + 0.01;
+      var o = c.createOscillator();
+      var g = c.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(vol, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      o.connect(g); g.connect(audioState.sfxGain);
+      o.start(now); o.stop(now + dur + 0.02);
+    } catch (err) {}
+  }
+
+  function countdownBeep(n) { audioSfx(n === 3 ? 440 : n === 2 ? 554 : 659, 0.12, 'sine', 0.13); }
+
+  function updateTrackTag() {
+    if (!trackTagEl) return;
+    trackTagEl.textContent = '♪ ' + TRACKS[musicTrackIdx].name;
+    trackTagEl.classList.toggle('hot', musicTrackIdx === 1);
+  }
+
+  function toggleMute() {
+    muted = !muted;
+    try { localStorage.setItem('planeWarMuted', muted ? '1' : '0'); } catch (err) {}
+    reflectMute();
+  }
+
+  function reflectMute() {
+    if (muteBtn) {
+      muteBtn.textContent = muted ? '×' : '♪';
+      muteBtn.classList.toggle('muted', muted);
+      muteBtn.setAttribute('aria-label', muted ? '开启背景音乐' : '关闭背景音乐');
+      muteBtn.title = muted ? '开启背景音乐' : '关闭背景音乐';
+    }
+    if (audioState.master) audioState.master.gain.value = muted ? 0 : 0.9;
+  }
+
+  function musicTrackForScore(s) { return s >= BGM_SWITCH_SCORE ? 1 : 0; }
+
+  function syncMusicTrack() {
+    var target = musicTrackForScore(score);
+    if (target === musicTrackIdx) return;
+    musicTrackIdx = target;
+    updateTrackTag();
+    if (state === 'playing') {
+      audioStartMusic(musicTrackIdx);
+      toastText = '♪ ' + TRACKS[musicTrackIdx].name;
+      toastSub = '背景音乐已切换';
+      toastTimer = 1.8;
+    }
+  }
 
   // ---------- background stars ----------
   var stars = [];
@@ -208,7 +525,7 @@
   }
 
   function updateStars(dt) {
-    var f = state === 'playing' ? 1 : state === 'menu' ? 0.45 : state === 'gameover' ? 0.2 : 0;
+    var f = state === 'playing' ? 1 : state === 'menu' ? 0.45 : state === 'gameover' ? 0.2 : state === 'countdown' ? 0.15 : 0;
     for (var i = 0; i < stars.length; i++) {
       var s = stars[i];
       s.y += (14 + s.z * 110) * dt * f;
@@ -227,11 +544,13 @@
       shown.lives = lives;
     }
     if (shown.best !== best) { menuBest.textContent = String(best); shown.best = best; }
+    syncMusicTrack();
   }
 
   function showScreen(name) {
     screens.menu.hidden = name !== 'menu';
     screens.pause.hidden = name !== 'pause';
+    screens.countdown.hidden = name !== 'countdown';
     screens.gameover.hidden = name !== 'gameover';
   }
 
@@ -240,7 +559,9 @@
     score = 0; lives = 3; level = 1; elapsed = 0;
     bullets.length = 0; enemies.length = 0; enemyBullets.length = 0; particles.length = 0; rings.length = 0;
     spawnTimer = 0.9; shootTimer = 0; invincible = 1.2; shake = 0; flash = 0;
-    toastText = ''; toastTimer = 0;
+    toastText = ''; toastTimer = 0; toastSub = '敌 机 强 化';
+    countdownLeft = 0; countdownShown = 0;
+    musicTrackIdx = 0; updateTrackTag();
     player.x = W / 2; player.y = H - 105;
     pointer.active = false; pointer.x = player.x; pointer.y = player.y; pointer.id = null;
     input.left = false; input.right = false; input.up = false; input.down = false;
@@ -252,28 +573,60 @@
     state = 'playing';
     hud.hidden = false;
     showScreen(null);
+    audioStartMusic(0);
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
 
   function pauseGame() {
-    if (state !== 'playing') return;
+    if (state !== 'playing' && state !== 'countdown') return;
     state = 'paused';
     shake = 0;
     showScreen('pause');
+    audioStopMusic();
   }
 
   function resumeGame() {
     if (state !== 'paused') return;
-    state = 'playing';
-    showScreen(null);
+    state = 'countdown';
+    countdownLeft = 3;
+    countdownShown = 3;
+    countdownNum.textContent = '3';
+    countdownNum.classList.remove('pop');
+    void countdownNum.offsetWidth;
+    countdownNum.classList.add('pop');
+    showScreen('countdown');
+    countdownBeep(3);
+    var ac = ensureAudio();
+    if (ac && ac.state === 'suspended') { ac.resume().catch(function () {}); }
   }
 
   function togglePause() {
-    if (state === 'playing') pauseGame();
+    if (state === 'playing' || state === 'countdown') pauseGame();
     else if (state === 'paused') resumeGame();
   }
 
+  function updateCountdown(dt) {
+    countdownLeft -= dt;
+    if (countdownLeft <= 0) {
+      countdownLeft = 0;
+      state = 'playing';
+      showScreen(null);
+      audioStartMusic(musicTrackIdx);
+      return;
+    }
+    var n = Math.ceil(countdownLeft - 0.000001);
+    if (n !== countdownShown) {
+      countdownShown = n;
+      countdownNum.textContent = String(n);
+      countdownNum.classList.remove('pop');
+      void countdownNum.offsetWidth;
+      countdownNum.classList.add('pop');
+      countdownBeep(n);
+    }
+  }
+
   function goMenu() {
+    audioStopMusic();
     resetRound();
     state = 'menu';
     hud.hidden = true;
@@ -282,6 +635,7 @@
 
   function endGame() {
     state = 'gameover';
+    audioStopMusic();
     if (score > best) {
       best = score;
       try { localStorage.setItem('planeWarBest', String(best)); } catch (err) { /* storage unavailable */ }
@@ -384,6 +738,7 @@
     if (newLevel > level) {
       level = newLevel;
       toastText = 'LEVEL ' + level;
+      toastSub = '敌 机 强 化';
       toastTimer = 1.6;
     }
 
@@ -525,6 +880,7 @@
     time += dt;
     updateStars(dt);
     if (state === 'playing') updatePlaying(dt);
+    else if (state === 'countdown') updateCountdown(dt);
     else if (state === 'gameover') updateParticles(dt);
   }
 
@@ -844,7 +1200,7 @@
     ctx.shadowBlur = 0;
     ctx.font = '600 12px sans-serif';
     ctx.fillStyle = 'rgba(180, 230, 255, 0.8)';
-    ctx.fillText('敌 机 强 化', W / 2, H * 0.33 + 30);
+    ctx.fillText(toastSub, W / 2, H * 0.33 + 30);
     ctx.restore();
   }
 
@@ -899,8 +1255,12 @@
       if (state === 'playing') ev.preventDefault();
       return;
     }
+    if (ev.code === 'KeyM') {
+      toggleMute();
+      return;
+    }
     if (ev.code === 'KeyP' || ev.code === 'Escape') {
-      if (state === 'playing' || state === 'paused') {
+      if (state === 'playing' || state === 'paused' || state === 'countdown') {
         ev.preventDefault();
         togglePause();
       }
@@ -924,6 +1284,7 @@
     if (action === 'start' || action === 'restart') startGame();
     else if (action === 'pause') togglePause();
     else if (action === 'resume') resumeGame();
+    else if (action === 'mute') toggleMute();
     else if (action === 'home') goMenu();
     if (el.blur) el.blur();
   });
@@ -966,8 +1327,11 @@
   canvas.addEventListener('pointercancel', endPointer);
 
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && state === 'playing') pauseGame();
+    if (document.hidden && (state === 'playing' || state === 'countdown')) pauseGame();
   });
+
+  window.addEventListener('pointerdown', unlockAudio, true);
+  window.addEventListener('keydown', unlockAudio, true);
 
   // ---------- main loop ----------
   var lastTime = 0;
@@ -983,6 +1347,8 @@
   showScreen('menu');
   hud.hidden = true;
   updateHud();
+  updateTrackTag();
+  reflectMute();
   requestAnimationFrame(frame);
 
   // Small debugging surface used by the automated tests.
@@ -993,7 +1359,12 @@
         state: state, score: score, best: best, lives: lives, level: level, elapsed: elapsed,
         invincible: invincible, playerX: player.x, playerY: player.y, pointerX: pointer.x, pointerY: pointer.y,
         bullets: bullets.length, enemies: enemies.length, enemyBullets: enemyBullets.length,
-        particles: particles.length, toast: toastText
+        particles: particles.length, toast: toastText,
+        countdown: Math.max(0, Math.ceil(countdownLeft - 0.000001)),
+        musicTrack: musicTrackIdx, musicName: TRACKS[musicTrackIdx].name,
+        musicWanted: audioState.want, audioState: audioState.ctx ? audioState.ctx.state : 'none',
+        audioTrack: audioState.track, audioStep: audioState.step, audioTimer: !!audioState.timer,
+        muted: muted
       };
     },
     start: startGame,
@@ -1010,6 +1381,7 @@
       clearEnemies: function () { enemies.length = 0; enemyBullets.length = 0; },
       setSpawnTimer: function (v) { spawnTimer = v; },
       setInvincible: function (v) { invincible = v; },
+      setScore: function (v) { score = Math.max(0, v | 0); updateHud(); return score; },
       getEnemies: function () { return enemies; },
       getBullets: function () { return bullets; },
       hurt: function () { invincible = 0; damagePlayer(); }
