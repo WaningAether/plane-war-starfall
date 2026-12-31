@@ -161,7 +161,7 @@
       <p class="menu-lead">驾驶战机，连续击落来袭敌机<br>守住你的每一格生命</p>
       <button class="primary" type="button" data-action="start">开始游戏</button>
       <p class="menu-keys"><kbd>← ↑ ↓ →</kbd> / <kbd>WASD</kbd> 移动　·　自动开火<br>鼠标 / 触屏 跟随　·　<kbd>P</kbd> 暂停</p>
-      <p class="menu-music">♪ 原创 8-bit 配乐 · 500 分后切换曲目</p>
+      <p class="menu-music">♪ 原创 8-bit 配乐 · 每 800 分自动切换</p>
       <p class="menu-best">最高分 <b id="menuBest">0</b></p>
     </section>
 
@@ -240,7 +240,7 @@
   try { best = Math.max(0, parseInt(localStorage.getItem('planeWarBest') || '0', 10) || 0); } catch (err) { best = 0; }
 
   // ---------- background music (original Web Audio chiptune) ----------
-  var BGM_SWITCH_SCORE = 500;
+  var BGM_SWITCH_SCORE = 800;
   var TRACKS = [
     {
       name: '星海巡航', bpm: 104,
@@ -503,7 +503,7 @@
     if (audioState.master) audioState.master.gain.value = muted ? 0 : 0.9;
   }
 
-  function musicTrackForScore(s) { return s >= BGM_SWITCH_SCORE ? 1 : 0; }
+  function musicTrackForScore(s) { return Math.floor(s / BGM_SWITCH_SCORE) % 2; }
 
   function syncMusicTrack() {
     var target = musicTrackForScore(score);
