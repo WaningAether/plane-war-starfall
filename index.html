@@ -410,8 +410,10 @@
     var trk = TRACKS[audioState.track] || TRACKS[0];
     var sd = 60 / trk.bpm / 4;
     if (audioState.nextTime < c.currentTime - 0.05) {
-      audioState.nextTime = c.currentTime + 0.03;
-      audioState.step = 0;
+      // Catch up to the current beat after a stall (never jump back to step 0).
+      var missedSteps = Math.ceil((c.currentTime - audioState.nextTime) / sd);
+      audioState.step = (audioState.step + missedSteps) % 64;
+      audioState.nextTime += missedSteps * sd;
     }
     var budget = 0;
     while (audioState.nextTime < c.currentTime + 0.16 && budget < 32) {
